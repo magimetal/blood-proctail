@@ -81,8 +81,8 @@ priv fn capture(
     let deadline = options.deadline_ns
     let out = std.bytes.Bytes.new()
     let state = CaptureState { exit: .None, probe: next_probe(start, deadline) }
-    // Inspect only the first nonempty read. Keep the callback outside the
-    // repeated-read loop so it is never carried around a loop backedge.
+    // Inspect only the first nonempty read. Blood 0.0.29 can refuse the
+    // callback inside the read loop with BIR UseUninit during lowering.
     let n = match (read_next(mut child, mut out, mut state, deadline, cancel)?) {
         .Done(end) => return Output { end, bytes: move out, dropped: 0 },
         .Data(n) => n,
