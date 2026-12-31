@@ -58,8 +58,17 @@ pub fn run_observed(
     let child = std.sys.spawn_io(cmd, pipes)?
     defer std.sys.IoChild.abort(move child)
     mark(.Spawned)
-    capture(mut child, cmd.program, options, start, cancel, { bytes => first(bytes) })?
+    capture(mut child, cmd.program, options, start, cancel, first)?
 }
+
+@derive(Copy)
+priv struct CaptureState {
+    exit: Option<std.sys.Exit>
+    probe: u64
+}
+
+@derive(Copy)
+priv enum Read { Data(u64), Done(End) }
 
 priv fn capture(
     mut child: std.sys.IoChild,
@@ -67,67 +76,43 @@ priv fn capture(
     options: Options,
     start: u64,
     cancel: std.tasks.CancelToken,
-    first: |[u8]| -> Option<u64> from { first },
+    first: ([u8]) -> Option<u64> from { first },
 ) -> Output needs { std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
     let deadline = options.deadline_ns
     let out = std.bytes.Bytes.new()
-    let exit: Option<std.sys.Exit> = .None
-    let probe = next_probe(start, deadline)
-    let drained: u64 = 0
-    let dropped: u64 = 0
+    let state = CaptureState { exit: .None, probe: next_probe(start, deadline) }
+    // Inspect only the first nonempty read. Keep the callback outside the
+    // repeated-read loop so it is never carried around a loop backedge.
+    let n = match (read_next(mut child, mut out, mut state, deadline, cancel)?) {
+        .Done(end) => return Output { end, bytes: move out, dropped: 0 },
+        .Data(n) => n,
+    }
+    let .Some(skip) = first(out.view_of()) else {
+        return Output { end: .Rejected, bytes: std.bytes.Bytes.new(), dropped: 0 }
+    }
+    if skip > n { fail std.sys.io(.Invalid, program) }
+    out.consume(skip)
     let limit = options.limit
     let threshold = limit.saturating_add(limit)
-    let initial = true
-    // A cached leader exit starts the drain. Only a completed drain can
-    // report that exit. Decide here, not by sampling cancellation after EOF.
+    let dropped: u64 = 0
+    let drained: u64 = 0
+    let read = Read.Data(n)
     let end: End = loop {
-        if cancel.is_cancelled() { break .Cancelled }
-        // A descendant can keep stdout continuously readable. Probe on elapsed
-        // time too, then drain queued trailing bytes, not an unbounded producer.
-        let now = std.sys.Clock.now()
-        if exit.is_none() && now >= probe {
-            let result = probe_leader(now, deadline, { () -> Option<std.sys.Exit> => child.try_wait()? })?
-            exit = result.0
-            if result.1 { break .TimedOut }
-            probe = next_probe(now, deadline)
-        }
-        let slice = if exit.is_some() { 0 } else { probe.saturating_sub(now) }
-        match (try child.read_stdout_within(mut out, slice)) {
-            .Ok(0) => {
-                if exit.is_none() {
-                    let wait = deadline.saturating_sub(std.sys.Clock.now())
-                    exit = child.wait_within(std.num.min(wait, PROBE_NS))?
-                }
-                if exit is .Some(status) { break .Exited { status } }
-            }
-            .Ok(n) => {
-                if initial {
-                    initial = false
-                    let .Some(skip) = first(out.view_of()) else {
-                        return Output { end: .Rejected, bytes: std.bytes.Bytes.new(), dropped: 0 }
-                    }
-                    if skip > n { fail std.sys.io(.Invalid, program) }
-                    out.consume(skip)
-                }
+        match read {
+            .Done(end) => break end,
+            .Data(n) => {
                 if out.len() > threshold {
                     let removed = out.len() - limit
                     out.consume(removed)
                     dropped += removed
                 }
-                if exit is .Some(status) {
+                if state.exit is .Some(status) {
                     drained += n
                     if drained >= DRAIN_BYTES { break .Exited { status } }
                 }
             }
-            .Err(e) => {
-                if e.kind is .TimedOut {
-                    if exit is .Some(status) { break .Exited { status } }
-                } else {
-                    if cancel.is_cancelled() { break .Cancelled }
-                    fail e.clone()
-                }
-            }
         }
+        read = read_next(mut child, mut out, mut state, deadline, cancel)?
     }
     // consume reuses capacity. Do not hand the caller a large scratch allocation.
     if out.cap() > limit {
@@ -138,6 +123,46 @@ priv fn capture(
         dropped += removed
     }
     Output { end, bytes: move out, dropped }
+}
+
+priv fn read_next(
+    mut child: std.sys.IoChild,
+    mut out: std.bytes.Bytes,
+    mut state: CaptureState,
+    deadline: u64,
+    cancel: std.tasks.CancelToken,
+) -> Read needs { std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    loop {
+        if cancel.is_cancelled() { return .Done(.Cancelled) }
+        // A descendant can keep stdout continuously readable. Probe on elapsed
+        // time too, then drain queued trailing bytes, not an unbounded producer.
+        let now = std.sys.Clock.now()
+        if state.exit.is_none() && now >= state.probe {
+            let result = probe_leader(now, deadline, { () -> Option<std.sys.Exit> => child.try_wait()? })?
+            state.exit = result.0
+            if result.1 { return .Done(.TimedOut) }
+            state.probe = next_probe(now, deadline)
+        }
+        let slice = if state.exit.is_some() { 0 } else { state.probe.saturating_sub(now) }
+        match (try child.read_stdout_within(mut out, slice)) {
+            .Ok(0) => {
+                if state.exit.is_none() {
+                    let wait = deadline.saturating_sub(std.sys.Clock.now())
+                    state.exit = child.wait_within(std.num.min(wait, PROBE_NS))?
+                }
+                if state.exit is .Some(status) { return .Done(.Exited { status }) }
+            }
+            .Ok(n) => return .Data(n),
+            .Err(e) => {
+                if e.kind is .TimedOut {
+                    if state.exit is .Some(status) { return .Done(.Exited { status }) }
+                } else {
+                    if cancel.is_cancelled() { return .Done(.Cancelled) }
+                    fail e.clone()
+                }
+            }
+        }
+    }
 }
 
 // Never schedule the next leader check beyond the last permitted read.

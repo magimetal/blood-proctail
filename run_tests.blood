@@ -45,6 +45,24 @@ test "verbose producer finishes across repeated trims and a split scalar" {
     }
 }
 
+test "the first observer runs once even when several reads are needed" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let calls = 0u64
+        let first_byte = 0u8
+        let cmd = shell("printf x; /usr/bin/head -c 65536 /dev/zero; printf end")
+        let log = run_observed(cmd, options(3), stop.token(), { _ => () }, { bytes =>
+            calls += 1
+            first_byte = bytes[0]
+            .Some(1)
+        })?
+        assert calls == 1 && first_byte == 120
+        assert log.end == (.Exited { status: .Code { code: 0 } })
+        assert log.bytes.to_str()? == "end" && log.dropped == 65_536
+    }
+}
+
 test "cancellation and expired deadlines do not spawn" {
     provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let stop = std.tasks.CancelSource.new()

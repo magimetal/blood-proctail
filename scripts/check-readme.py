@@ -70,7 +70,7 @@ def main():
             bare = folder / "source.git"
             url = bare.as_uri()
             if "%" in url:
-                raise SystemExit("Blood 0.0.27 needs a TMPDIR without spaces or special characters for local Git")
+                raise SystemExit("Blood 0.0.29 needs a TMPDIR without spaces or special characters for local Git")
             git("clone", "--quiet", "--bare", "--no-local", str(ROOT), str(bare))
             manifest = manifest.replace(URL, url)
             env["BLOOD_PKG_ALLOW_LOCAL"] = "1"
@@ -102,11 +102,11 @@ def main():
         print(locked, end="", flush=True)
 
         if args.local:
-            # The local fixture must not be able to resolve an unpinned app package.
-            package.write_text(manifest.replace("deps: [", 'deps: [Dep { name: "magi.app" }, ', 1), encoding="utf-8")
+            # The local fixture must not be able to resolve a source-free unknown package.
+            package.write_text(manifest.replace("deps: [", 'deps: [Dep { name: "proctail_readme_missing_dependency" }, ', 1), encoding="utf-8")
             result = blood("pkg", "lock", capture=True)
-            if result.returncode == 0 or "magi.app" not in result.stdout:
-                raise SystemExit("Expected the source-free app dependency to fail resolution")
+            if result.returncode == 0 or "proctail_readme_missing_dependency" not in result.stdout:
+                raise SystemExit("Expected the source-free unknown dependency to fail resolution")
             package.write_text(manifest, encoding="utf-8")
             blood("pkg", "lock")
             if lock.read_text(encoding="utf-8") != locked:
