@@ -84,7 +84,8 @@ priv fn capture(
     // Inspect only the first nonempty read. Blood 0.0.29 can refuse the
     // callback inside the read loop with BIR UseUninit during lowering.
     let n = match (read_next(mut child, mut out, mut state, deadline, cancel)?) {
-        .Done(end) => return Output { end, bytes: move out, dropped: 0 },
+        // EOF or a timed read can reserve scratch without appending bytes.
+        .Done(end) => return Output { end, bytes: std.bytes.Bytes.new(), dropped: 0 },
         .Data(n) => n,
     }
     let .Some(skip) = first(out.view_of()) else {

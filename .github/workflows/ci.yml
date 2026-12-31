@@ -71,10 +71,12 @@ jobs:
           blood lint
 
       - name: Test capture and process group teardown
-        # Use the guarded allocator so exact capacity assertions are meaningful.
+        run: blood test .
+
+      - name: Repeat in guarded dev without cached verdicts
         run: BLOOD_NO_VERDICT_CACHE=1 blood test . --dev --guard
 
-      - name: Repeat with the guard and verdict cache disabled
+      - name: Repeat in guarded release without cached verdicts
         run: BLOOD_NO_VERDICT_CACHE=1 blood test . --release --guard
 
       - name: Run the README example from an independent project
