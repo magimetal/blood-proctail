@@ -53,8 +53,9 @@ def main():
     manifest = block(readme, "Install")
     if manifest.count(URL) != 1 or manifest.count("FULL_COMMIT_SHA") != 1:
         raise SystemExit("Expected one canonical URL and one full-commit placeholder in Install")
-    grants = re.findall(r"\bcaps:\s*(\[[^\]]*\])", manifest)
-    if grants != [CAPS, CAPS] or re.search(r"\b(?:grants|test_caps|ffi|allow_ffi|allow_callbacks):", manifest):
+    declarations = "\n".join(line for line in manifest.splitlines() if not line.lstrip().startswith("//"))
+    grants = re.findall(r"\bcaps:\s*(\[[^\]]*\])", declarations)
+    if grants != [CAPS, CAPS] or re.search(r"\b(?:grants|test_caps|ffi|allow_ffi|allow_callbacks):", declarations):
         raise SystemExit(f"Install must use only {CAPS} for the project and dependency")
     manifest = manifest.replace("FULL_COMMIT_SHA", pin)
 

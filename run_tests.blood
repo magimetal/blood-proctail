@@ -117,31 +117,33 @@ test "cancellation interrupts the drain even when the final probe finds an exite
 test "cancellation and deadline teardown leave no grandchild" {
     provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
         // The shell is the leader. Report its child's PID only once it is alive.
-        let cmd = shell("/bin/sleep 10 & pid=$$!; kill -0 $$pid && printf '%s\n' $$pid; wait")
+        let cmd = shell("/bin/sleep 30 & pid=$$!; kill -0 $$pid && printf '%s\n' $$pid; wait")
         for cancel in [true, false] {
             let stop = std.tasks.CancelSource.new()
             defer std.tasks.CancelSource.close(move stop)
-            let opts = options(32)
-            if !cancel { opts.deadline_ns = std.sys.Clock.now() + 1_000_000_000 }
+            let started = std.sys.Clock.now()
+            let opts = Options { limit: 32, stderr: .MergeStdout, deadline_ns: started + 2_000_000_000 }
+            // Include teardown itself in the budget, well before sleep can exit naturally.
+            let reap_by = opts.deadline_ns + 3_000_000_000
             let log = run_observed(cmd, opts, stop.token(), { _ => () }, { _ =>
                 if cancel { stop.cancel() }
                 .Some(0)
             })?
+            assert std.sys.Clock.now() < reap_by
             assert log.end == (if cancel { .Cancelled } else { .TimedOut })
             let text = log.bytes.to_str()?
             let pid = std.num.parse_u64(text.trim())?
             assert pid > 1 && log.dropped == 0 && text.ends_with("\n")
 
-            // Allow reaping to finish, but not long enough for sleep to exit naturally.
-            let reap_by = std.sys.Clock.now() + 1_000_000_000
             let ps = std.sys.command("/bin/ps")
             ps.env = .Some([])
             ps.args = ["-p", text.trim(), "-o", "pid="]
             loop {
                 let probe = std.sys.run_bytes(ps, 1024)?
                 assert probe.spawn.is_none() && !probe.truncated && probe.stderr.is_empty()
+                assert std.sys.Clock.now() < reap_by
                 if probe.status == (.Code { code: 1 }) && probe.stdout.is_empty() { break }
-                assert probe.status == (.Code { code: 0 }) && std.sys.Clock.now() < reap_by
+                assert probe.status == (.Code { code: 0 })
             }
         }
     }
