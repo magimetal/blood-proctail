@@ -51,8 +51,10 @@ def main():
     mode.add_argument("--public", action="store_true", help="fetch HEAD from the canonical HTTPS URL")
     args = parser.parse_args()
 
-    # No ambient Git URL rewrites, credential helpers, Blood overrides or package cache.
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "BLOOD_"))}
+    # Keep the selected compiler, but ignore Git URL rewrites, credential helpers,
+    # other Blood overrides and the caller's package cache.
+    env = {k: v for k, v in os.environ.items()
+           if k == "BLOOD_CC" or not k.startswith(("GIT_", "BLOOD_"))}
     env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
                GIT_ALLOW_PROTOCOL="https:file" if args.local else "https", BLOOD_TOOLCHAIN_AUTO="0")
 
