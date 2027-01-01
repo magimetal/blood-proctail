@@ -1,6 +1,6 @@
 # Contributing
 
-Use Blood 0.0.29 on macOS arm64. Work on a branch from `origin/main` and run the checks from the repository root. Commit your changes before checking the branch range: comparing `main` with itself checks nothing.
+Use Blood 0.0.29 on macOS arm64. After upgrading to 0.0.29, run `blood load .` once from the repository root to rebuild your local store. Work on a branch from `origin/main` and run the checks from the repository root. Commit your changes before checking the branch range: comparing `main` with itself checks nothing.
 
 ```sh
 blood pkg fetch
@@ -17,7 +17,7 @@ git diff --check origin/main...HEAD
 python3 -B scripts/check-readme.py --local
 ```
 
-Keep the committed `package.lock` empty of dependencies. Run `blood pkg lock` to regenerate it and review the diff. CI checks whitespace across the full change. Run plain dev and both guarded suites. The tests probe the allocator: guarded runs check exact tail capacity, and plain runs allow up to 32 bytes of slack. All runs require zero capacity when no bytes were read.
+Keep the committed `package.lock` empty of dependencies. Run `blood pkg lock` to regenerate it and review the diff. CI checks whitespace across the full change. Run plain dev and both guarded suites. The tests compare tail capacity with a fresh allocation of the same length. This checks exact capacity in guarded runs and accounts for allocator rounding in plain runs. All runs require zero capacity when no bytes were read.
 
 The README checker uses the committed example in a separate project. After pushing, run `python3 -B scripts/check-readme.py --public` from a clean checkout of the candidate to verify the exact commit over HTTPS with a fresh cache. This does not verify a release.
 
