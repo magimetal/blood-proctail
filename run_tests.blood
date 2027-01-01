@@ -1,13 +1,5 @@
 namespace proctail
 
-priv const TAIL_ALLOCATOR_SLACK: u64 = 32
-
-// Guarded runs report exact capacity; the native allocator can round up.
-// Measure a small allocation without adding an environment capability.
-priv fn exact_capacity() -> bool {
-    std.bytes.Bytes.with_capacity(1).cap() == 1
-}
-
 priv fn shell(script: str) -> std.sys.Command {
     let cmd = std.sys.command("/bin/sh")
     cmd.env = .Some(["BUILD=abc"])
@@ -28,14 +20,12 @@ test "empty, short, exact and over-limit logs keep the last raw bytes" {
         assert empty.bytes.is_empty() && empty.dropped == 0
         assert empty.bytes.cap() == 0
         let cmd = shell(r"printf %s $BUILD; printf d >&2; exit 9")
-        let exact = exact_capacity()
         for n in 0..=5 {
             let output = run(cmd, options(n), stop.token())?
             assert output.end == (.Exited { status: .Code { code: 9 } })
             assert output.dropped == 4u64.saturating_sub(n)
             assert output.bytes.to_str()? == "abcd"[output.dropped..]
-            if exact { assert output.bytes.cap() <= n }
-            else { assert output.bytes.cap() <= n + TAIL_ALLOCATOR_SLACK }
+            assert output.bytes.cap() == std.bytes.Bytes.with_capacity(output.bytes.len()).cap()
         }
         let plain = options(4)
         plain.stderr = .Null
@@ -52,8 +42,7 @@ test "verbose producer finishes across repeated trims and a split scalar" {
         let log = run(cmd, options(4), stop.token())?
         assert log.end == (.Exited { status: .Code { code: 0 } })
         assert log.dropped == 8_388_609 && log.bytes.len() == 4
-        if exact_capacity() { assert log.bytes.cap() == 4 }
-        else { assert log.bytes.cap() <= 4 + TAIL_ALLOCATOR_SLACK }
+        assert log.bytes.cap() == std.bytes.Bytes.with_capacity(4).cap()
         assert log.bytes.view_of()[0] == 169 && std.text.from_utf8_slice(log.bytes.view_of()[1..])? == "end"
     }
 }
@@ -159,6 +148,38 @@ test "cancellation interrupts the drain even when the final probe finds an exite
                 else { assert log.end == (.Exited { status: .Code { code: 0 } }) }
             }
         }
+    }
+}
+
+test "drain stops at 1 MiB after the leader exits" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let cmd = shell("/usr/bin/head -c 1044480 /dev/zero || exit 1; read -r gate; /usr/bin/head -c 4096 /dev/zero || exit 1; printf extra; exit 7")
+        let pipes = std.sys.SpawnOptions.piped()
+        pipes.stderr = .MergeStdout
+        let child = std.sys.spawn_io(cmd, pipes)?
+        defer std.sys.IoChild.abort(move child)
+        // Buffer all but 4 KiB of the drain limit in IoChild. The stdin gate
+        // keeps the last 4 KiB and the marker in the pipe for separate reads.
+        assert child.wait_within(2_000_000_000)?.is_none()
+        child.close_stdin()
+        let watchdog = std.sys.Clock.now() + 5_000_000_000
+        while child.try_wait()?.is_none() { assert std.sys.Clock.now() < watchdog }
+
+        let deadline = std.sys.Clock.now()
+        let opts = Options { limit: 4, stderr: .MergeStdout, deadline_ns: deadline }
+        let first_read = 0u64
+        let log = capture(mut child, cmd.program, opts, deadline, stop.token(), { bytes =>
+            first_read = bytes.len()
+            .Some(0)
+        })?
+        assert first_read == 1_044_480
+        assert log.end == (.Exited { status: .Code { code: 7 } })
+        assert log.bytes.len() == 4 && log.dropped == 1_048_572
+        // The cutoff must leave the next read untouched, not reach EOF.
+        let unread = std.bytes.Bytes.new()
+        assert child.read_stdout_within(mut unread, 0)? == 5 && unread.to_str()? == "extra"
     }
 }
 
