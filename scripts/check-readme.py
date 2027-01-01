@@ -21,6 +21,17 @@ def block(readme, heading):
     return blocks[0]
 
 
+def validate_caps(manifest):
+    # Match from left to right so // inside a string does not start a comment.
+    declarations = re.sub(
+        r'//[^\n]*|\br(?P<hashes>#*)".*?"(?P=hashes)|""".*?"""|"(?:\\.|[^"\\])*"',
+        " ", manifest, flags=re.DOTALL,
+    )
+    grants = re.findall(r"\bcaps:\s*(\[[^\]]*\])", declarations)
+    if grants != [CAPS, CAPS] or re.search(r"\b(?:grants|test_caps|ffi|allow_ffi|allow_callbacks):", declarations):
+        raise SystemExit(f"Install must use only {CAPS} for the project and dependency")
+
+
 def validate_lock(locked, url, pin):
     records = re.findall(r"LockedDep\s*\{([^{}]*)\}", locked)
     expected = {"name": '"proctail"', "url": f'"{url}"', "commit": f'"{pin}"', "caps": CAPS}
@@ -53,10 +64,7 @@ def main():
     manifest = block(readme, "Install")
     if manifest.count(URL) != 1 or manifest.count("FULL_COMMIT_SHA") != 1:
         raise SystemExit("Expected one canonical URL and one full-commit placeholder in Install")
-    declarations = "\n".join(line for line in manifest.splitlines() if not line.lstrip().startswith("//"))
-    grants = re.findall(r"\bcaps:\s*(\[[^\]]*\])", declarations)
-    if grants != [CAPS, CAPS] or re.search(r"\b(?:grants|test_caps|ffi|allow_ffi|allow_callbacks):", declarations):
-        raise SystemExit(f"Install must use only {CAPS} for the project and dependency")
+    validate_caps(manifest)
     manifest = manifest.replace("FULL_COMMIT_SHA", pin)
 
     with tempfile.TemporaryDirectory(prefix="proctail-readme-") as scratch:

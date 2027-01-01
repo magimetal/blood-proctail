@@ -14,6 +14,7 @@ git diff --exit-code HEAD -- package.lock
 git diff --check
 git diff --cached --check
 git diff --check origin/main...HEAD
+python3 -B scripts/test-check-readme.py
 python3 -B scripts/check-readme.py --local
 ```
 

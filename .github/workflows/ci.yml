@@ -79,5 +79,8 @@ jobs:
       - name: Repeat in guarded release without cached verdicts
         run: BLOOD_NO_VERDICT_CACHE=1 blood test . --release --guard
 
+      - name: Test README capability checks
+        run: python3 -B scripts/test-check-readme.py
+
       - name: Run the README example from an independent project
         run: python3 -B scripts/check-readme.py --local
