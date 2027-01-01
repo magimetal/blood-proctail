@@ -6,13 +6,13 @@ Shell policy, permissions and presentation belong to the caller. See the [Magi C
 
 ## Install
 
-Use Blood 0.0.29, the supported version. Save this as `package.blood` in an empty directory outside a workspace. Replace `FULL_COMMIT_SHA` with the full commit ID you want to use from this repository, then run `blood pkg lock`. The package is at the repository root.
+Use Blood 0.0.30, the supported version. Save this as `package.blood` in an empty directory outside a workspace. Replace `FULL_COMMIT_SHA` with the full commit ID you want to use from this repository, then run `blood pkg lock`. The package is at the repository root.
 
 ```blood
 Package {
     name: "demo"
     entry: "demo.main"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     caps: [.Clock, .Process, .Scheduler]
     deps: [Dep { name: "proctail", source: .Git {
         url: "https://github.com/magimetal/blood-proctail.git"
@@ -80,7 +80,7 @@ Both functions need `std.sys.Process`, `std.sys.Clock` and `std.tasks.Tasks`. Th
 
 An expired deadline or cancelled token prevents launch. After launch the caller's task owns the process group. On every structured exit, including errors and normal leader exit, deferred `IoChild.abort` closes pipes, reaps the leader and signals remaining group members. Blood returns no cleanup verdict. Processes that leave the group can survive, as can children after abrupt parent death. This is not a sandbox.
 
-Reads and waits use slices of at most 50 ms. Even under continuous output, the runner probes the leader on elapsed time and once at the deadline. After observing exit, it polls without waiting until the pipe stops yielding data or the drain reaches 1 MiB. It checks that threshold after each complete read, so the last read can take the drain up to 4,095 bytes past it on Blood 0.0.29. The returned tail never exceeds `limit`.
+Reads and waits use slices of at most 50 ms. Even under continuous output, the runner probes the leader on elapsed time and once at the deadline. After observing exit, it polls without waiting until the pipe stops yielding data or the drain reaches 1 MiB. It checks that threshold after each complete read, so the last read can take the drain up to 4,095 bytes past it on Blood 0.0.30. The returned tail never exceeds `limit`.
 
 If cancellation interrupts capture, including the drain after leader exit, the result is `.Cancelled` with the partial tail and its dropped-byte count. Once the drain finishes, later cancellation does not replace `.Exited`. Launch, callbacks and cleanup are synchronous, so the deadline is not a hard bound on return time.
 

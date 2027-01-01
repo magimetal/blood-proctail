@@ -1,6 +1,8 @@
 # Contributing
 
-Use Blood 0.0.29 on macOS arm64. After upgrading to 0.0.29, run `blood load .` once from the repository root to rebuild your local store. Work on a branch from `origin/main` and run the checks from the repository root. Commit your changes before checking the branch range: comparing `main` with itself checks nothing.
+Use Blood 0.0.30 on macOS arm64. After upgrading, run `blood load .` once from the repository root to rebuild your local store. Work on a branch from `origin/main` and run the checks from the repository root. Commit your changes before checking the branch range: comparing `main` with itself checks nothing.
+
+On macOS arm64, use Apple Clang 17+ or upstream Clang 18+. On Linux arm64, use Clang 18+ and set `BLOOD_CC` if it is not the default compiler. On Debian 12 arm64, use `clang-19` and `lld-19`. Targets other than non-Windows arm64 retain the Clang 16+ floor.
 
 ```sh
 blood pkg fetch

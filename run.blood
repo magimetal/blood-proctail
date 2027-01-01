@@ -81,8 +81,8 @@ priv fn capture(
     let deadline = options.deadline_ns
     let out = std.bytes.Bytes.new()
     let state = CaptureState { exit: .None, probe: next_probe(start, deadline) }
-    // Inspect only the first nonempty read. Blood 0.0.29 can refuse the
-    // callback inside the read loop with BIR UseUninit during lowering.
+    // Inspect the first nonempty read before entering the loop, so later
+    // reads need neither the callback nor a flag to tell them apart.
     let n = match (read_next(mut child, mut out, mut state, deadline, cancel)?) {
         // EOF or a timed read can reserve scratch without appending bytes.
         .Done(end) => return Output { end, bytes: std.bytes.Bytes.new(), dropped: 0 },
