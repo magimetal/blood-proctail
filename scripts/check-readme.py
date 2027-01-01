@@ -34,14 +34,14 @@ def validate_caps(manifest):
 
 def validate_lock(locked, url, pin):
     records = re.findall(r"LockedDep\s*\{([^{}]*)\}", locked)
-    expected = {"name": '"proctail"', "url": f'"{url}"', "commit": f'"{pin}"', "caps": CAPS}
+    expected = {"name": '"proctail"', "version": '"0.1.1"', "url": f'"{url}"',
+                "commit": f'"{pin}"', "caps": CAPS}
     if len(records) == 1:
         fields = re.findall(r"(?m)^\s+(\w+): (.+)$", records[0])
-        metadata = {"version", "hash"}
-        source = {k: v for k, v in fields if k not in metadata}
+        source = {k: v for k, v in fields if k != "hash"}
         if len(fields) == len(dict(fields)) and source in (expected, {**expected, "path": '"."'}):
             return
-    raise SystemExit(f"Unexpected dependency source or grants in the consumer lock:\n{locked}")
+    raise SystemExit(f"Unexpected dependency version, source or grants in the consumer lock:\n{locked}")
 
 
 def main():
