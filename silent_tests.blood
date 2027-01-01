@@ -1,0 +1,91 @@
+namespace proctail
+
+priv const SILENT_LIMIT: u64 = 1_048_576
+
+priv fn silent_child() -> std.sys.IoChild needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let pipes = std.sys.SpawnOptions.piped()
+    pipes.stderr = .Null
+    // The exec changes the process name only after closing stdout. Bash then
+    // waits for stdin, which the parent keeps open until teardown.
+    let cmd = shell("exec 1>&-; exec /bin/bash -c 'read -r gate'")
+    let child = std.sys.spawn_io(cmd, pipes)?
+    errdefer std.sys.IoChild.abort(move child)
+    let pid = child.pid()
+    let ps = std.sys.command("/bin/ps")
+    ps.env = .Some([])
+    ps.args = ["-p", "$pid", "-o", "comm="]
+    let ready_by = std.sys.Clock.now() + 5_000_000_000
+    loop {
+        let probe = std.sys.run_bytes(ps, 1024)?
+        assert probe.status == (.Code { code: 0 })
+        let name = std.text.from_utf8_lossy(probe.stdout).trim()
+        if name == "/bin/bash" || name == "bash" { return move child }
+        assert std.sys.Clock.now() < ready_by
+    }
+}
+
+test "silent exit leaves no capture capacity at a large limit" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let opts = options(SILENT_LIMIT)
+        opts.stderr = .Null
+        let output = run(shell("exit 0"), opts, stop.token())?
+        assert output.end == (.Exited { status: .Code { code: 0 } })
+        assert output.bytes.is_empty() && output.dropped == 0
+        let capacity = output.bytes.cap()
+        std.test.assert_msg(capacity == 0, "expected zero capacity after silent exit, got $capacity")
+    }
+}
+
+test "silent timeout leaves no capture capacity at a large limit" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let child = silent_child()?
+        defer std.sys.IoChild.abort(move child)
+        provide { std.sys.Clock.Test } {
+            let deadline = 50_000_000u64
+            std.sys.Clock.Test.set_step(std.time.millis(50))
+            let opts = Options { limit: SILENT_LIMIT, stderr: .Null, deadline_ns: deadline }
+            let output = capture(mut child, "silent child", opts, 0, stop.token(), { _ => .Some(0) })?
+            assert output.end == .TimedOut && output.bytes.is_empty() && output.dropped == 0
+            let capacity = output.bytes.cap()
+            std.test.assert_msg(capacity == 0, "expected zero capacity after silent timeout, got $capacity")
+        }
+    }
+}
+
+test "cancellation after a silent read leaves no capture capacity at a large limit" {
+    provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let stop = std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let child = silent_child()?
+        defer std.sys.IoChild.abort(move child)
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.Test.set_step(std.time.nanos(1))
+            let output = scope {
+                let watcher = fork {
+                    let source = stop.share()
+                    defer std.tasks.CancelSource.close(move source)
+                    // The pipe is already at EOF. Capture reads the clock once
+                    // before the read and again after it returns zero bytes.
+                    provide { std.sys.Clock.Live } {
+                        let ready_by = std.sys.Clock.now() + 5_000_000_000
+                        while std.sys.Clock.Test.reading() < 2 {
+                            assert std.sys.Clock.now() < ready_by
+                        }
+                    }
+                    source.cancel()
+                }
+                let opts = Options { limit: SILENT_LIMIT, stderr: .Null, deadline_ns: 5_000_000_000 }
+                let result = try capture(mut child, "silent child", opts, 0, stop.token(), { _ => .Some(0) })
+                std.tasks.Task.join_ok(move watcher)
+                result?
+            }
+            assert output.end == .Cancelled && output.bytes.is_empty() && output.dropped == 0
+            let capacity = output.bytes.cap()
+            std.test.assert_msg(capacity == 0, "expected zero capacity after silent cancellation, got $capacity")
+        }
+    }
+}
