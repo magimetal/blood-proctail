@@ -155,21 +155,26 @@ test "drain stops at 1 MiB after the leader exits" {
     provide { std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let stop = std.tasks.CancelSource.new()
         defer std.tasks.CancelSource.close(move stop)
-        let cmd = shell("/usr/bin/head -c 1048576 /dev/zero || exit 1; read -r gate; printf extra; exit 7")
+        let cmd = shell("/usr/bin/head -c 1044480 /dev/zero || exit 1; read -r gate; /usr/bin/head -c 4096 /dev/zero || exit 1; printf extra; exit 7")
         let pipes = std.sys.SpawnOptions.piped()
         pipes.stderr = .MergeStdout
         let child = std.sys.spawn_io(cmd, pipes)?
         defer std.sys.IoChild.abort(move child)
-        // Buffer 1 MiB inside IoChild: it cannot fit in the pipe alone. The
-        // leader waits on stdin so the marker stays out of that buffered read.
-        assert child.wait_within(500_000_000)?.is_none()
+        // Buffer all but 4 KiB of the drain limit in IoChild. The stdin gate
+        // keeps the last 4 KiB and the marker in the pipe for separate reads.
+        assert child.wait_within(2_000_000_000)?.is_none()
         child.close_stdin()
         let watchdog = std.sys.Clock.now() + 5_000_000_000
         while child.try_wait()?.is_none() { assert std.sys.Clock.now() < watchdog }
 
         let deadline = std.sys.Clock.now()
         let opts = Options { limit: 4, stderr: .MergeStdout, deadline_ns: deadline }
-        let log = capture(mut child, cmd.program, opts, deadline, stop.token(), { _ => .Some(0) })?
+        let first_read = 0u64
+        let log = capture(mut child, cmd.program, opts, deadline, stop.token(), { bytes =>
+            first_read = bytes.len()
+            .Some(0)
+        })?
+        assert first_read == 1_044_480
         assert log.end == (.Exited { status: .Code { code: 7 } })
         assert log.bytes.len() == 4 && log.dropped == 1_048_572
         // The cutoff must leave the next read untouched, not reach EOF.
